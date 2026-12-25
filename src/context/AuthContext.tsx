@@ -214,8 +214,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const resolved = await resolveUserProfile(user);
-        setProfile(resolved);
+  console.log('FIREBASE AUTH DEBUG:', {
+    uid: user.uid,
+    email: user.email,
+    emailVerified: user.emailVerified,
+    providers: user.providerData.map(p => p.providerId),
+  });
+
+  const resolved = await resolveUserProfile(user);
+  setProfile(resolved);
+}
       } catch (err) {
         console.error('Failed to resolve user profile:', err);
 
