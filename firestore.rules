@@ -1,0 +1,718 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerified() && request.auth.token.email == 'saurav7766894194@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function myUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isVerified() &&
+        userDocExists() &&
+        myUserDoc().role == 'super_admin' &&
+        myUserDoc().status == 'active'
+      );
+    }
+
+    function isActiveEmployee() {
+      return isVerified() &&
+        userDocExists() &&
+        myUserDoc().role == 'employee' &&
+        myUserDoc().status == 'active';
+    }
+
+    function isActiveStaff() {
+      return isSuperAdmin() || isActiveEmployee();
+    }
+
+    function isValidOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    function isValidOptNumber(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    function isValidStringArray(arr, maxSize) {
+      return arr is list && arr.size() <= maxSize && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidLineItems(arr, maxSize) {
+      return arr is list && arr.size() >= 1 && arr.size() <= maxSize && arr[0] is map;
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(d, uid) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status', 'permissions', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'employeeId', 'status', 'permissions', 'createdAt', 'updatedAt'])
+        && d.uid is string && d.uid == uid && isValidId(d.uid)
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 200
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120
+        && d.role in ['super_admin', 'employee', 'pending']
+        && isValidOptString(d, 'employeeId', 128)
+        && d.status in ['active', 'inactive', 'pending']
+        && isValidStringArray(d.permissions, 20)
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(d) {
+      return d.keys().hasAll(['id', 'employeeCode', 'fullName', 'email', 'designation', 'status', 'permissions', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'employeeCode', 'fullName', 'email', 'phone', 'designation', 'status', 'permissions', 'linkedUid', 'isDemoData', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.employeeCode is string && d.employeeCode.size() >= 1 && d.employeeCode.size() <= 32
+        && d.fullName is string && d.fullName.size() >= 1 && d.fullName.size() <= 120
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 200
+        && isValidOptString(d, 'phone', 32)
+        && d.designation is string && d.designation.size() >= 1 && d.designation.size() <= 80
+        && d.status in ['active', 'inactive']
+        && isValidStringArray(d.permissions, 20)
+        && isValidOptString(d, 'linkedUid', 128)
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSettings(d) {
+      return d.keys().hasAll(['id', 'companyName', 'branchName', 'state', 'stateCode', 'salesPrefix', 'purchasePrefix', 'receiptPrefix', 'challanPrefix', 'employeeCapacity', 'requireApprovalForPosting', 'updatedBy', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'companyName', 'branchName', 'gstin', 'state', 'stateCode', 'address', 'phone', 'email', 'salesPrefix', 'purchasePrefix', 'receiptPrefix', 'challanPrefix', 'employeeCapacity', 'requireApprovalForPosting', 'updatedBy', 'updatedAt'])
+        && d.id is string && d.id.size() >= 1 && d.id.size() <= 64
+        && d.companyName is string && d.companyName.size() >= 1 && d.companyName.size() <= 160
+        && d.branchName is string && d.branchName.size() >= 1 && d.branchName.size() <= 120
+        && isValidOptString(d, 'gstin', 20)
+        && d.state is string && d.state.size() >= 1 && d.state.size() <= 80
+        && d.stateCode is string && d.stateCode.size() >= 1 && d.stateCode.size() <= 4
+        && isValidOptString(d, 'address', 320)
+        && isValidOptString(d, 'phone', 32)
+        && isValidOptString(d, 'email', 160)
+        && d.salesPrefix is string && d.salesPrefix.size() >= 1 && d.salesPrefix.size() <= 16
+        && d.purchasePrefix is string && d.purchasePrefix.size() >= 1 && d.purchasePrefix.size() <= 16
+        && d.receiptPrefix is string && d.receiptPrefix.size() >= 1 && d.receiptPrefix.size() <= 16
+        && d.challanPrefix is string && d.challanPrefix.size() >= 1 && d.challanPrefix.size() <= 16
+        && d.employeeCapacity is number && d.employeeCapacity >= 1 && d.employeeCapacity <= 500
+        && d.requireApprovalForPosting is bool
+        && d.updatedBy is string && d.updatedBy.size() >= 1 && d.updatedBy.size() <= 128
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCustomer(d) {
+      return d.keys().hasAll(['id', 'code', 'name', 'phone', 'state', 'stateCode', 'billingAddress', 'creditLimit', 'outstandingBalance', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'code', 'name', 'contactPerson', 'phone', 'email', 'gstin', 'state', 'stateCode', 'billingAddress', 'shippingAddress', 'creditLimit', 'openingBalance', 'outstandingBalance', 'status', 'isDemoData', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.code is string && d.code.size() >= 1 && d.code.size() <= 32
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 160
+        && isValidOptString(d, 'contactPerson', 120)
+        && d.phone is string && d.phone.size() >= 3 && d.phone.size() <= 32
+        && isValidOptString(d, 'email', 160)
+        && isValidOptString(d, 'gstin', 20)
+        && d.state is string && d.state.size() >= 1 && d.state.size() <= 80
+        && d.stateCode is string && d.stateCode.size() >= 1 && d.stateCode.size() <= 4
+        && d.billingAddress is string && d.billingAddress.size() >= 1 && d.billingAddress.size() <= 320
+        && isValidOptString(d, 'shippingAddress', 320)
+        && d.creditLimit is number && d.creditLimit >= 0
+        && isValidOptNumber(d, 'openingBalance')
+        && d.outstandingBalance is number
+        && d.status in ['active', 'inactive']
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSupplier(d) {
+      return d.keys().hasAll(['id', 'code', 'name', 'phone', 'state', 'stateCode', 'address', 'payableBalance', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'code', 'name', 'contactPerson', 'phone', 'email', 'gstin', 'state', 'stateCode', 'address', 'openingBalance', 'payableBalance', 'status', 'isDemoData', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.code is string && d.code.size() >= 1 && d.code.size() <= 32
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 160
+        && isValidOptString(d, 'contactPerson', 120)
+        && d.phone is string && d.phone.size() >= 3 && d.phone.size() <= 32
+        && isValidOptString(d, 'email', 160)
+        && isValidOptString(d, 'gstin', 20)
+        && d.state is string && d.state.size() >= 1 && d.state.size() <= 80
+        && d.stateCode is string && d.stateCode.size() >= 1 && d.stateCode.size() <= 4
+        && d.address is string && d.address.size() >= 1 && d.address.size() <= 320
+        && isValidOptNumber(d, 'openingBalance')
+        && d.payableBalance is number
+        && d.status in ['active', 'inactive']
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll(['id', 'sku', 'barcode', 'name', 'category', 'hsnCode', 'unit', 'purchaseRate', 'saleRate', 'taxPercent', 'stockQty', 'reorderLevel', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'sku', 'barcode', 'name', 'category', 'hsnCode', 'unit', 'purchaseRate', 'saleRate', 'taxPercent', 'stockQty', 'reorderLevel', 'status', 'isDemoData', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.sku is string && d.sku.size() >= 1 && d.sku.size() <= 40
+        && d.barcode is string && d.barcode.size() >= 1 && d.barcode.size() <= 48
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 160
+        && d.category is string && d.category.size() >= 1 && d.category.size() <= 80
+        && d.hsnCode is string && d.hsnCode.size() >= 1 && d.hsnCode.size() <= 16
+        && d.unit is string && d.unit.size() >= 1 && d.unit.size() <= 24
+        && d.purchaseRate is number && d.purchaseRate >= 0
+        && d.saleRate is number && d.saleRate >= 0
+        && d.taxPercent is number && d.taxPercent >= 0 && d.taxPercent <= 40
+        && d.stockQty is number
+        && d.reorderLevel is number && d.reorderLevel >= 0
+        && d.status in ['active', 'inactive']
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidSalesBill(d) {
+      return d.keys().hasAll(['id', 'invoiceNumber', 'invoiceDate', 'invoiceType', 'source', 'customerId', 'customerName', 'items', 'subtotal', 'totalDiscount', 'taxableAmount', 'cgst', 'sgst', 'igst', 'roundOff', 'grandTotal', 'paidAmount', 'balanceAmount', 'amountInWords', 'stockPosted', 'status', 'idempotencyKey', 'createdBy', 'createdByName', 'tallySyncStatus', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'invoiceNumber', 'invoiceDate', 'invoiceType', 'source', 'customerId', 'customerName', 'customerGstin', 'customerStateCode', 'billingAddress', 'shippingAddress', 'items', 'subtotal', 'totalDiscount', 'taxableAmount', 'cgst', 'sgst', 'igst', 'roundOff', 'grandTotal', 'paidAmount', 'balanceAmount', 'amountInWords', 'linkedChallanId', 'linkedChallanNumber', 'stockPosted', 'remarks', 'status', 'rejectionRemarks', 'idempotencyKey', 'createdBy', 'createdByName', 'approvedBy', 'approvedByName', 'tallySyncStatus', 'isDemoData', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.invoiceNumber is string && d.invoiceNumber.size() >= 1 && d.invoiceNumber.size() <= 48
+        && d.invoiceDate is string && d.invoiceDate.size() >= 8 && d.invoiceDate.size() <= 20
+        && d.invoiceType in ['GST', 'NON_GST']
+        && d.source in ['WEB_ERP', 'POS']
+        && d.customerId is string && d.customerId.size() >= 1 && d.customerId.size() <= 128
+        && d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 160
+        && isValidOptString(d, 'customerGstin', 20)
+        && isValidOptString(d, 'customerStateCode', 4)
+        && isValidOptString(d, 'billingAddress', 320)
+        && isValidOptString(d, 'shippingAddress', 320)
+        && isValidLineItems(d.items, 50)
+        && d.subtotal is number && d.subtotal >= 0
+        && d.totalDiscount is number && d.totalDiscount >= 0
+        && d.taxableAmount is number && d.taxableAmount >= 0
+        && d.cgst is number && d.cgst >= 0
+        && d.sgst is number && d.sgst >= 0
+        && d.igst is number && d.igst >= 0
+        && d.roundOff is number
+        && d.grandTotal is number && d.grandTotal >= 0
+        && d.paidAmount is number && d.paidAmount >= 0
+        && d.balanceAmount is number
+        && d.amountInWords is string && d.amountInWords.size() <= 300
+        && isValidOptString(d, 'linkedChallanId', 128)
+        && isValidOptString(d, 'linkedChallanNumber', 48)
+        && d.stockPosted is bool
+        && isValidOptString(d, 'remarks', 400)
+        && d.status in ['draft', 'pending_approval', 'approved', 'rejected', 'cancelled']
+        && isValidOptString(d, 'rejectionRemarks', 400)
+        && d.idempotencyKey is string && d.idempotencyKey.size() >= 4 && d.idempotencyKey.size() <= 128
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdByName is string && d.createdByName.size() >= 1 && d.createdByName.size() <= 120
+        && isValidOptString(d, 'approvedBy', 128)
+        && isValidOptString(d, 'approvedByName', 120)
+        && d.tallySyncStatus in ['not_queued', 'pending', 'synced', 'failed']
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseBill(d) {
+      return d.keys().hasAll(['id', 'billNumber', 'supplierInvoiceNumber', 'invoiceDate', 'supplierId', 'supplierName', 'items', 'subtotal', 'totalDiscount', 'taxableAmount', 'cgst', 'sgst', 'igst', 'additionalCharges', 'roundOff', 'grandTotal', 'stockPosted', 'status', 'idempotencyKey', 'createdBy', 'createdByName', 'tallySyncStatus', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'billNumber', 'supplierInvoiceNumber', 'invoiceDate', 'supplierId', 'supplierName', 'supplierGstin', 'supplierStateCode', 'items', 'subtotal', 'totalDiscount', 'taxableAmount', 'cgst', 'sgst', 'igst', 'additionalCharges', 'roundOff', 'grandTotal', 'remarks', 'stockPosted', 'status', 'rejectionRemarks', 'idempotencyKey', 'createdBy', 'createdByName', 'approvedBy', 'approvedByName', 'tallySyncStatus', 'isDemoData', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.billNumber is string && d.billNumber.size() >= 1 && d.billNumber.size() <= 48
+        && d.supplierInvoiceNumber is string && d.supplierInvoiceNumber.size() >= 1 && d.supplierInvoiceNumber.size() <= 64
+        && d.invoiceDate is string && d.invoiceDate.size() >= 8 && d.invoiceDate.size() <= 20
+        && d.supplierId is string && d.supplierId.size() >= 1 && d.supplierId.size() <= 128
+        && d.supplierName is string && d.supplierName.size() >= 1 && d.supplierName.size() <= 160
+        && isValidOptString(d, 'supplierGstin', 20)
+        && isValidOptString(d, 'supplierStateCode', 4)
+        && isValidLineItems(d.items, 50)
+        && d.subtotal is number && d.subtotal >= 0
+        && d.totalDiscount is number && d.totalDiscount >= 0
+        && d.taxableAmount is number && d.taxableAmount >= 0
+        && d.cgst is number && d.cgst >= 0
+        && d.sgst is number && d.sgst >= 0
+        && d.igst is number && d.igst >= 0
+        && d.additionalCharges is number && d.additionalCharges >= 0
+        && d.roundOff is number
+        && d.grandTotal is number && d.grandTotal >= 0
+        && isValidOptString(d, 'remarks', 400)
+        && d.stockPosted is bool
+        && d.status in ['draft', 'pending_approval', 'approved', 'rejected', 'cancelled']
+        && isValidOptString(d, 'rejectionRemarks', 400)
+        && d.idempotencyKey is string && d.idempotencyKey.size() >= 4 && d.idempotencyKey.size() <= 128
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdByName is string && d.createdByName.size() >= 1 && d.createdByName.size() <= 120
+        && isValidOptString(d, 'approvedBy', 128)
+        && isValidOptString(d, 'approvedByName', 120)
+        && d.tallySyncStatus in ['not_queued', 'pending', 'synced', 'failed']
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMoneyReceipt(d) {
+      return d.keys().hasAll(['id', 'receiptNumber', 'receiptDate', 'customerId', 'customerName', 'paymentMode', 'amount', 'allocations', 'unallocatedAmount', 'status', 'idempotencyKey', 'createdBy', 'createdByName', 'tallySyncStatus', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'receiptNumber', 'receiptDate', 'customerId', 'customerName', 'paymentMode', 'referenceNumber', 'amount', 'allocations', 'unallocatedAmount', 'remarks', 'status', 'rejectionRemarks', 'idempotencyKey', 'createdBy', 'createdByName', 'approvedBy', 'approvedByName', 'tallySyncStatus', 'isDemoData', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.receiptNumber is string && d.receiptNumber.size() >= 1 && d.receiptNumber.size() <= 48
+        && d.receiptDate is string && d.receiptDate.size() >= 8 && d.receiptDate.size() <= 20
+        && d.customerId is string && d.customerId.size() >= 1 && d.customerId.size() <= 128
+        && d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 160
+        && d.paymentMode in ['Cash', 'Bank', 'UPI']
+        && isValidOptString(d, 'referenceNumber', 80)
+        && d.amount is number && d.amount > 0
+        && d.allocations is list && d.allocations.size() <= 25 && (d.allocations.size() == 0 || d.allocations[0] is map)
+        && d.unallocatedAmount is number && d.unallocatedAmount >= 0
+        && isValidOptString(d, 'remarks', 400)
+        && d.status in ['draft', 'pending_approval', 'approved', 'rejected', 'cancelled']
+        && isValidOptString(d, 'rejectionRemarks', 400)
+        && d.idempotencyKey is string && d.idempotencyKey.size() >= 4 && d.idempotencyKey.size() <= 128
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdByName is string && d.createdByName.size() >= 1 && d.createdByName.size() <= 120
+        && isValidOptString(d, 'approvedBy', 128)
+        && isValidOptString(d, 'approvedByName', 120)
+        && d.tallySyncStatus in ['not_queued', 'pending', 'synced', 'failed']
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidDeliveryChallan(d) {
+      return d.keys().hasAll(['id', 'challanNumber', 'challanDate', 'customerId', 'customerName', 'deliveryAddress', 'items', 'deliveryStatus', 'stockPosted', 'status', 'idempotencyKey', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'challanNumber', 'challanDate', 'customerId', 'customerName', 'deliveryAddress', 'items', 'dispatchDetails', 'transportDetails', 'deliveryStatus', 'linkedSalesBillId', 'linkedSalesBillNumber', 'stockPosted', 'remarks', 'status', 'rejectionRemarks', 'idempotencyKey', 'createdBy', 'createdByName', 'approvedBy', 'approvedByName', 'isDemoData', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.challanNumber is string && d.challanNumber.size() >= 1 && d.challanNumber.size() <= 48
+        && d.challanDate is string && d.challanDate.size() >= 8 && d.challanDate.size() <= 20
+        && d.customerId is string && d.customerId.size() >= 1 && d.customerId.size() <= 128
+        && d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 160
+        && d.deliveryAddress is string && d.deliveryAddress.size() >= 1 && d.deliveryAddress.size() <= 320
+        && isValidLineItems(d.items, 50)
+        && isValidOptString(d, 'dispatchDetails', 240)
+        && isValidOptString(d, 'transportDetails', 240)
+        && d.deliveryStatus in ['pending', 'dispatched', 'delivered']
+        && isValidOptString(d, 'linkedSalesBillId', 128)
+        && isValidOptString(d, 'linkedSalesBillNumber', 48)
+        && d.stockPosted is bool
+        && isValidOptString(d, 'remarks', 400)
+        && d.status in ['draft', 'pending_approval', 'approved', 'rejected', 'cancelled']
+        && isValidOptString(d, 'rejectionRemarks', 400)
+        && d.idempotencyKey is string && d.idempotencyKey.size() >= 4 && d.idempotencyKey.size() <= 128
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdByName is string && d.createdByName.size() >= 1 && d.createdByName.size() <= 120
+        && isValidOptString(d, 'approvedBy', 128)
+        && isValidOptString(d, 'approvedByName', 120)
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidApprovalHistory(d) {
+      return d.keys().hasAll(['id', 'docType', 'docId', 'docNumber', 'action', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && d.keys().hasOnly(['id', 'docType', 'docId', 'docNumber', 'action', 'actorUid', 'actorName', 'actorRole', 'remarks', 'isDemoData', 'createdAt'])
+        && isValidId(d.id)
+        && d.docType in ['sales_bill', 'purchase_bill', 'money_receipt', 'delivery_challan']
+        && d.docId is string && d.docId.size() >= 1 && d.docId.size() <= 128
+        && d.docNumber is string && d.docNumber.size() >= 1 && d.docNumber.size() <= 48
+        && d.action in ['submitted', 'approved', 'rejected', 'cancelled', 'resubmitted']
+        && d.actorUid is string && d.actorUid == request.auth.uid
+        && d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 120
+        && d.actorRole is string && d.actorRole.size() >= 1 && d.actorRole.size() <= 32
+        && isValidOptString(d, 'remarks', 400)
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['id', 'module', 'action', 'entityId', 'summary', 'actorUid', 'actorName', 'actorRole', 'createdAt'])
+        && d.keys().hasOnly(['id', 'module', 'action', 'entityId', 'entityNumber', 'summary', 'actorUid', 'actorName', 'actorRole', 'isDemoData', 'createdAt'])
+        && isValidId(d.id)
+        && d.module is string && d.module.size() >= 1 && d.module.size() <= 48
+        && d.action is string && d.action.size() >= 1 && d.action.size() <= 80
+        && d.entityId is string && d.entityId.size() >= 1 && d.entityId.size() <= 128
+        && isValidOptString(d, 'entityNumber', 64)
+        && d.summary is string && d.summary.size() >= 1 && d.summary.size() <= 400
+        && d.actorUid is string && d.actorUid == request.auth.uid
+        && d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 120
+        && d.actorRole is string && d.actorRole.size() >= 1 && d.actorRole.size() <= 32
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp;
+    }
+
+    function isValidTallyConfig(d) {
+      return d.keys().hasAll(['id', 'agentEndpointLabel', 'tallyCompanyName', 'agentConnected', 'voucherMappings', 'ledgerMappings', 'gstLedgerMappings', 'updatedBy', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'agentEndpointLabel', 'tallyCompanyName', 'agentConnected', 'voucherMappings', 'ledgerMappings', 'gstLedgerMappings', 'stockItemMappings', 'updatedBy', 'updatedAt'])
+        && d.id is string && d.id.size() >= 1 && d.id.size() <= 64
+        && d.agentEndpointLabel is string && d.agentEndpointLabel.size() >= 1 && d.agentEndpointLabel.size() <= 160
+        && d.tallyCompanyName is string && d.tallyCompanyName.size() >= 1 && d.tallyCompanyName.size() <= 160
+        && d.agentConnected is bool
+        && d.voucherMappings is map
+        && d.ledgerMappings is map
+        && d.gstLedgerMappings is map
+        && (!('stockItemMappings' in d) || (d.stockItemMappings is list && d.stockItemMappings.size() <= 100 && (d.stockItemMappings.size() == 0 || d.stockItemMappings[0] is map)))
+        && d.updatedBy is string && d.updatedBy.size() >= 1 && d.updatedBy.size() <= 128
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTallySyncJob(d) {
+      return d.keys().hasAll(['id', 'docType', 'docId', 'docNumber', 'voucherType', 'partyName', 'amount', 'status', 'attempts', 'idempotencyKey', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'docType', 'docId', 'docNumber', 'voucherType', 'partyName', 'amount', 'status', 'attempts', 'lastError', 'idempotencyKey', 'isDemoData', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.docType in ['sales_bill', 'purchase_bill', 'money_receipt']
+        && d.docId is string && d.docId.size() >= 1 && d.docId.size() <= 128
+        && d.docNumber is string && d.docNumber.size() >= 1 && d.docNumber.size() <= 48
+        && d.voucherType in ['Sales', 'Purchase', 'Receipt']
+        && d.partyName is string && d.partyName.size() >= 1 && d.partyName.size() <= 160
+        && d.amount is number && d.amount >= 0
+        && d.status in ['pending', 'exported', 'synced', 'failed']
+        && d.attempts is number && d.attempts >= 0
+        && isValidOptString(d, 'lastError', 400)
+        && d.idempotencyKey is string && d.idempotencyKey.size() >= 4 && d.idempotencyKey.size() <= 128
+        && isValidOptBool(d, 'isDemoData')
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPosSyncRecord(d) {
+      return d.keys().hasAll(['id', 'operationId', 'invoiceNumber', 'deviceId', 'status', 'amount', 'customerName', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'operationId', 'invoiceNumber', 'deviceId', 'status', 'amount', 'customerName', 'syncedBillId', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(d.id)
+        && d.operationId is string && d.operationId.size() >= 4 && d.operationId.size() <= 128
+        && d.invoiceNumber is string && d.invoiceNumber.size() >= 1 && d.invoiceNumber.size() <= 48
+        && d.deviceId is string && d.deviceId.size() >= 1 && d.deviceId.size() <= 80
+        && d.status in ['pending', 'synced', 'conflict', 'failed']
+        && d.amount is number && d.amount >= 0
+        && d.customerName is string && d.customerName.size() >= 1 && d.customerName.size() <= 160
+        && isValidOptString(d, 'syncedBillId', 128)
+        && isValidOptString(d, 'notes', 320)
+        && d.createdBy is string && d.createdBy.size() >= 1 && d.createdBy.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (PII isolated: owner or Super Admin only)
+    match /users/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isVerified() && isValidId(uid) && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == uid &&
+            incoming().email == request.auth.token.email &&
+            incoming().role == 'pending' &&
+            incoming().status == 'pending' &&
+            incoming().permissions.size() == 0
+          )
+        );
+      allow update: if isVerified() && isValidId(uid) && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == existing().createdAt
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(uid);
+    }
+
+    // 2. Employees (Super Admin managed; employee can read their own slot by email)
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && (isSuperAdmin() || (isVerified() && existing().email == request.auth.token.email));
+      allow list: if isSuperAdmin() || (isVerified() && resource.data.email == request.auth.token.email);
+      allow create: if isSuperAdmin() && isValidId(employeeId) && isValidEmployee(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(employeeId) && isValidEmployee(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isVerified() && existing().email == request.auth.token.email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
+            && incoming().linkedUid == request.auth.uid)
+        );
+      allow delete: if isSuperAdmin() && isValidId(employeeId);
+    }
+
+    // 3. Company Settings
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isSuperAdmin() && isValidId(settingId) && isValidSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() && isValidId(settingId) && isValidSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 4. Customers
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isActiveStaff() && isValidId(customerId) && isValidCustomer(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId) && isValidCustomer(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isActiveEmployee() && !incoming().diff(existing()).affectedKeys().hasAny(['outstandingBalance', 'openingBalance', 'creditLimit']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(customerId);
+    }
+
+    // 5. Suppliers
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isActiveStaff() && isValidId(supplierId) && isValidSupplier(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(supplierId) && isValidSupplier(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isActiveEmployee() && !incoming().diff(existing()).affectedKeys().hasAny(['payableBalance', 'openingBalance']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(supplierId);
+    }
+
+    // 6. Products & Inventory
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isActiveStaff() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) && isValidProduct(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (isActiveEmployee() && !incoming().diff(existing()).affectedKeys().hasAny(['stockQty']))
+        );
+      allow delete: if isSuperAdmin() && isValidId(productId);
+    }
+
+    // 7. Sales Bills (employees CANNOT approve or modify approved docs)
+    match /salesBills/{billId} {
+      allow get: if isValidId(billId) && (isSuperAdmin() || (isActiveEmployee() && existing().createdBy == request.auth.uid));
+      allow list: if isSuperAdmin() || (isActiveEmployee() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveStaff() && isValidId(billId) && isValidSalesBill(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (incoming().status in ['draft', 'pending_approval'] && incoming().stockPosted == false && incoming().tallySyncStatus == 'not_queued')
+        );
+      allow update: if isValidId(billId) && isValidSalesBill(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            isActiveEmployee()
+            && existing().createdBy == request.auth.uid
+            && existing().status in ['draft', 'rejected']
+            && incoming().status in ['draft', 'pending_approval', 'cancelled']
+            && incoming().stockPosted == false
+            && incoming().tallySyncStatus == 'not_queued'
+            && !incoming().diff(existing()).affectedKeys().hasAny(['approvedBy', 'approvedByName', 'paidAmount', 'stockPosted', 'tallySyncStatus'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(billId);
+    }
+
+    // 8. Purchase Bills
+    match /purchaseBills/{billId} {
+      allow get: if isValidId(billId) && (isSuperAdmin() || (isActiveEmployee() && existing().createdBy == request.auth.uid));
+      allow list: if isSuperAdmin() || (isActiveEmployee() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveStaff() && isValidId(billId) && isValidPurchaseBill(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (incoming().status in ['draft', 'pending_approval'] && incoming().stockPosted == false && incoming().tallySyncStatus == 'not_queued')
+        );
+      allow update: if isValidId(billId) && isValidPurchaseBill(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            isActiveEmployee()
+            && existing().createdBy == request.auth.uid
+            && existing().status in ['draft', 'rejected']
+            && incoming().status in ['draft', 'pending_approval', 'cancelled']
+            && incoming().stockPosted == false
+            && incoming().tallySyncStatus == 'not_queued'
+            && !incoming().diff(existing()).affectedKeys().hasAny(['approvedBy', 'approvedByName', 'stockPosted', 'tallySyncStatus'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(billId);
+    }
+
+    // 9. Money Receipts
+    match /moneyReceipts/{receiptId} {
+      allow get: if isValidId(receiptId) && (isSuperAdmin() || (isActiveEmployee() && existing().createdBy == request.auth.uid));
+      allow list: if isSuperAdmin() || (isActiveEmployee() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveStaff() && isValidId(receiptId) && isValidMoneyReceipt(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (incoming().status in ['draft', 'pending_approval'] && incoming().tallySyncStatus == 'not_queued')
+        );
+      allow update: if isValidId(receiptId) && isValidMoneyReceipt(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            isActiveEmployee()
+            && existing().createdBy == request.auth.uid
+            && existing().status in ['draft', 'rejected']
+            && incoming().status in ['draft', 'pending_approval', 'cancelled']
+            && incoming().tallySyncStatus == 'not_queued'
+            && !incoming().diff(existing()).affectedKeys().hasAny(['approvedBy', 'approvedByName', 'tallySyncStatus'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(receiptId);
+    }
+
+    // 10. Delivery Challans
+    match /deliveryChallans/{challanId} {
+      allow get: if isValidId(challanId) && (isSuperAdmin() || (isActiveEmployee() && existing().createdBy == request.auth.uid));
+      allow list: if isSuperAdmin() || (isActiveEmployee() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveStaff() && isValidId(challanId) && isValidDeliveryChallan(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (incoming().status in ['draft', 'pending_approval'] && incoming().stockPosted == false)
+        );
+      allow update: if isValidId(challanId) && isValidDeliveryChallan(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().createdBy == existing().createdBy
+        && incoming().idempotencyKey == existing().idempotencyKey
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          (
+            isActiveEmployee()
+            && existing().createdBy == request.auth.uid
+            && existing().status in ['draft', 'rejected']
+            && incoming().status in ['draft', 'pending_approval', 'cancelled']
+            && incoming().stockPosted == false
+            && !incoming().diff(existing()).affectedKeys().hasAny(['approvedBy', 'approvedByName', 'stockPosted'])
+          )
+        );
+      allow delete: if isSuperAdmin() && isValidId(challanId);
+    }
+
+    // 11. Approval History (Append-only)
+    match /approvalHistory/{historyId} {
+      allow get: if isValidId(historyId) && isActiveStaff();
+      allow list: if isActiveStaff();
+      allow create: if isActiveStaff() && isValidId(historyId) && isValidApprovalHistory(incoming())
+        && incoming().createdAt == request.time
+        && (
+          isSuperAdmin() ||
+          incoming().action in ['submitted', 'resubmitted', 'cancelled']
+        );
+      allow update, delete: if false;
+    }
+
+    // 12. Audit Logs (Append-only, Super Admin read)
+    match /auditLogs/{logId} {
+      allow get: if isSuperAdmin() && isValidId(logId);
+      allow list: if isSuperAdmin();
+      allow create: if isActiveStaff() && isValidId(logId) && isValidAuditLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 13. Tally Config (Super Admin only)
+    match /tallyConfigs/{configId} {
+      allow get: if isSuperAdmin() && isValidId(configId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(configId) && isValidTallyConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() && isValidId(configId) && isValidTallyConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 14. Tally Sync Jobs (Super Admin only)
+    match /tallySyncJobs/{jobId} {
+      allow get: if isSuperAdmin() && isValidId(jobId);
+      allow list: if isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidId(jobId) && isValidTallySyncJob(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() && isValidId(jobId) && isValidTallySyncJob(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(jobId);
+    }
+
+    // 15. Offline POS Sync Records
+    match /posSyncRecords/{recordId} {
+      allow get: if isValidId(recordId) && (isSuperAdmin() || (isActiveEmployee() && existing().createdBy == request.auth.uid));
+      allow list: if isSuperAdmin() || (isActiveEmployee() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActiveStaff() && isValidId(recordId) && isValidPosSyncRecord(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin() && isValidId(recordId) && isValidPosSyncRecord(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin() && isValidId(recordId);
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Vantara ERP",
+  "description": "Enterprise Wholesale & Distribution ERP with GST/Non-GST billing, transaction approvals, Tally.ERP 9 integration adapter, and offline-capable counter POS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
