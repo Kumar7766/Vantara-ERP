@@ -224,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const resolved = await resolveUserProfile(user);
   setProfile(resolved);
 }
-      } catch (err) {
+      catch (err) {
         console.error('Failed to resolve user profile:', err);
 
         setAuthError(
