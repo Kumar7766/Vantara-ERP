@@ -1,5 +1,13 @@
 
-import { onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, type User } from 'firebase/auth';
+import {
+  EmailAuthProvider,
+  linkWithCredential,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  type User,
+} from 'firebase/auth';
+
 import {
   collection,
   doc,
@@ -12,7 +20,15 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
+
 import {
   auth,
   BOOTSTRAPPED_SUPER_ADMIN_EMAIL,
@@ -20,7 +36,13 @@ import {
   signInWithGoogle,
   signOutUser,
 } from '../lib/firebase';
-import { ALL_PERMISSIONS, type Employee, type PermissionKey, type UserProfile } from '../types/erp';
+
+import {
+  ALL_PERMISSIONS,
+  type Employee,
+  type PermissionKey,
+  type UserProfile,
+} from '../types/erp';
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -30,9 +52,12 @@ interface AuthContextValue {
   isSuperAdmin: boolean;
   isActiveStaff: boolean;
   hasPermission: (key: PermissionKey) => boolean;
+
   login: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   resetPassword: (email: string) => Promise<boolean>;
+  linkEmailPassword: (password: string) => Promise<boolean>;
+
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -45,18 +70,24 @@ function getFriendlyAuthError(error: unknown): string {
   switch (code) {
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
+
     case 'auth/invalid-credential':
     case 'auth/user-not-found':
     case 'auth/wrong-password':
       return 'Incorrect email or password.';
+
     case 'auth/too-many-requests':
       return 'Too many attempts. Please try again later.';
+
     case 'auth/network-request-failed':
       return 'Network error. Please check your internet connection.';
+
     case 'auth/user-disabled':
       return 'This account has been disabled. Contact your Super Admin.';
+
     case 'auth/popup-closed-by-user':
       return '';
+
     default:
       return 'Authentication failed. Please try again.';
   }
@@ -70,6 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function resolveUserProfile(user: User): Promise<UserProfile> {
     const email = (user.email || '').toLowerCase();
+
     const isBootstrapAdmin =
       user.emailVerified &&
       email === BOOTSTRAPPED_SUPER_ADMIN_EMAIL.toLowerCase();
@@ -142,7 +174,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const newProfile: UserProfile = {
       uid: user.uid,
       email: user.email || '',
-      displayName: user.displayName || user.email?.split('@')[0] || 'User',
+      displayName:
+        user.displayName || user.email?.split('@')[0] || 'User',
       role: 'pending',
       employeeId: matchedEmployee?.id,
       status: 'pending',
@@ -162,7 +195,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           updatedAt: serverTimestamp(),
         });
       } catch {
-        // Non-fatal if slot is already bound.
+        // Non-fatal if employee slot is already bound.
       }
     }
 
@@ -185,9 +218,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProfile(resolved);
       } catch (err) {
         console.error('Failed to resolve user profile:', err);
+
         setAuthError(
           'Unable to load your workspace profile. Please check your connection and sign in again.'
         );
+
         setProfile(null);
       } finally {
         setAuthReady(true);
@@ -197,7 +232,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return unsub;
   }, []);
 
-  // Existing Google login.
+  // Google sign-in
   const login = async () => {
     setAuthError(null);
 
@@ -206,23 +241,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       const message = getFriendlyAuthError(err);
 
-      if (message) setAuthError(message);
+      if (message) {
+        setAuthError(message);
+      }
     }
   };
 
-  // New email and password login.
-  const loginWithEmail = async (email: string, password: string) => {
+  // Email and password sign-in
+  const loginWithEmail = async (
+    email: string,
+    password: string
+  ) => {
     setAuthError(null);
 
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      await signInWithEmailAndPassword(
+        auth,
+        email.trim(),
+        password
+      );
     } catch (err) {
       setAuthError(getFriendlyAuthError(err));
     }
   };
 
-  // New password reset functionality.
-  const resetPassword = async (email: string): Promise<boolean> => {
+  // Password reset
+  const resetPassword = async (
+    email: string
+  ): Promise<boolean> => {
     setAuthError(null);
 
     if (!email.trim()) {
@@ -235,6 +281,73 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return true;
     } catch (err) {
       setAuthError(getFriendlyAuthError(err));
+      return false;
+    }
+  };
+
+  // Link a password to the currently signed-in Google account.
+  const linkEmailPassword = async (
+    password: string
+  ): Promise<boolean> => {
+    setAuthError(null);
+
+    const user = auth.currentUser;
+
+    if (!user || !user.email) {
+      setAuthError('Please sign in with Google first.');
+      return false;
+    }
+
+    if (!user.emailVerified) {
+      setAuthError('Please verify your email before setting a password.');
+      return false;
+    }
+
+    if (user.providerData.some(
+      (provider) => provider.providerId === 'password'
+    )) {
+      setAuthError('Email and password login is already configured.');
+      return false;
+    }
+
+    if (password.length < 8) {
+      setAuthError('Password must contain at least 8 characters.');
+      return false;
+    }
+
+    try {
+      const credential = EmailAuthProvider.credential(
+        user.email,
+        password
+      );
+
+      await linkWithCredential(user, credential);
+
+      // Refresh the Firebase user so provider information is current.
+      await user.reload();
+
+      setFirebaseUser(auth.currentUser);
+
+      return true;
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+
+      if (code === 'auth/provider-already-linked') {
+        setAuthError('Email and password login is already configured.');
+      } else if (code === 'auth/credential-already-in-use') {
+        setAuthError(
+          'This email/password credential belongs to another account.'
+        );
+      } else if (code === 'auth/weak-password') {
+        setAuthError('Please choose a stronger password.');
+      } else if (code === 'auth/requires-recent-login') {
+        setAuthError(
+          'Please sign out and sign in again with Google, then retry.'
+        );
+      } else {
+        setAuthError(getFriendlyAuthError(err));
+      }
+
       return false;
     }
   };
@@ -252,7 +365,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const isSuperAdmin =
-    profile?.role === 'super_admin' && profile?.status === 'active';
+    profile?.role === 'super_admin' &&
+    profile?.status === 'active';
 
   const isActiveStaff =
     isSuperAdmin ||
@@ -261,6 +375,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const hasPermission = (key: PermissionKey) => {
     if (isSuperAdmin) return true;
     if (!isActiveStaff) return false;
+
     return profile?.permissions.includes(key) ?? false;
   };
 
@@ -277,6 +392,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         loginWithEmail,
         resetPassword,
+        linkEmailPassword,
         logout,
         refreshProfile,
       }}
