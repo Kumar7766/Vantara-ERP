@@ -5,6 +5,7 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   type User,
 } from 'firebase/auth';
 
@@ -292,7 +293,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return false;
     }
   };
+const sendVerificationEmail = async () => {
+  const user = auth.currentUser;
 
+  if (!user) {
+    setAuthError('Please sign in first.');
+    return;
+  }
+
+  try {
+    await sendEmailVerification(user);
+    setAuthError('Verification email sent. Check your inbox.');
+  } catch (error) {
+    console.error('Verification email error:', error);
+    setAuthError('Unable to send verification email. Please try again.');
+  }
+};
   // Link a password to the currently signed-in Google account.
   const linkEmailPassword = async (
     password: string
