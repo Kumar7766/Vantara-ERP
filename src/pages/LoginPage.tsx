@@ -5,20 +5,24 @@ import {
   ShieldCheck,
   Mail,
   LockKeyhole,
-  KeyRound,
 } from 'lucide-react';
+
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
+
 import {
   primaryBtnClass,
   secondaryBtnClass,
 } from '../components/ui/Primitives';
+
+import loginImage from '../assets/images/login_distribution_hub_1798207514144.jpg';
 
 export function LoginPage() {
   const {
     login,
     loginWithEmail,
     resetPassword,
+    sendVerificationEmail,
     authError,
     firebaseUser,
     profile,
@@ -42,7 +46,9 @@ export function LoginPage() {
     }
   };
 
-  const handleEmailLogin = async (event: FormEvent<HTMLFormElement>) => {
+  const handleEmailLogin = async (
+    event: FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
     setSigningIn(true);
     setResetMessage('');
@@ -60,7 +66,35 @@ export function LoginPage() {
     const success = await resetPassword(email);
 
     if (success) {
-      setResetMessage('Password reset link sent. Please check your email.');
+      setResetMessage(
+        'Password reset link sent. Please check your email.'
+      );
+    }
+  };
+
+  const handleSendVerification = async () => {
+    setResetMessage('');
+
+    const success = await sendVerificationEmail();
+
+    if (success) {
+      setResetMessage(
+        'Verification email sent. Check your inbox and spam folder.'
+      );
+    }
+  };
+
+  const handleRefreshProfile = async () => {
+    try {
+      setResetMessage('');
+      await refreshProfile();
+
+      setResetMessage('Profile refreshed successfully.');
+    } catch (error) {
+      console.error('Profile refresh failed:', error);
+      setResetMessage(
+        'Profile refresh failed. Check email verification and Firestore permissions.'
+      );
     }
   };
 
@@ -89,7 +123,7 @@ export function LoginPage() {
           <div className="flex items-center gap-2.5 mt-6">
             <button
               type="button"
-              onClick={refreshProfile}
+              onClick={handleRefreshProfile}
               className={primaryBtnClass}
             >
               Check status again
@@ -115,8 +149,11 @@ export function LoginPage() {
       <div className="flex flex-col justify-between p-8 sm:p-14 lg:p-16 bg-white border-r border-[#E5EAF1]">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-[10px] bg-[#172554] flex items-center justify-center">
-            <span className="text-white font-semibold text-[15px]">V</span>
+            <span className="text-white font-semibold text-[15px]">
+              V
+            </span>
           </div>
+
           <span className="text-[17px] font-semibold tracking-tight text-[#172554]">
             Vantara ERP
           </span>
@@ -224,9 +261,11 @@ export function LoginPage() {
           {/* Separator */}
           <div className="flex items-center gap-4 my-6">
             <div className="h-px flex-1 bg-[#E5EAF1]" />
+
             <span className="text-[11px] uppercase tracking-wider text-[#94A3B8]">
               Or continue with
             </span>
+
             <div className="h-px flex-1 bg-[#E5EAF1]" />
           </div>
 
@@ -263,6 +302,35 @@ export function LoginPage() {
             {signingIn ? 'Signing in...' : 'Continue with Google'}
           </button>
 
+          {/* Email verification */}
+          {firebaseUser && !firebaseUser.emailVerified && (
+            <div className="mt-5 rounded-[10px] border border-amber-200 bg-amber-50 p-4">
+              <p className="text-[13px] font-medium text-amber-900">
+                Email verification required
+              </p>
+
+              <p className="text-[12px] text-amber-800 mt-1">
+                Verify your email address to access your ERP workspace.
+              </p>
+
+              <button
+                type="button"
+                onClick={handleSendVerification}
+                className="w-full mt-3 h-10 rounded-[8px] bg-amber-700 hover:bg-amber-800 text-white text-[13px] font-medium"
+              >
+                Send Verification Email
+              </button>
+
+              <button
+                type="button"
+                onClick={handleRefreshProfile}
+                className="w-full mt-2 h-10 rounded-[8px] border border-amber-300 bg-white text-amber-900 text-[13px] font-medium"
+              >
+                I have verified — Refresh profile
+              </button>
+            </div>
+          )}
+
           <p className="mt-4 text-center text-[11.5px] text-[#94A3B8]">
             Access is restricted to authorized Vantara ERP accounts.
           </p>
@@ -272,19 +340,27 @@ export function LoginPage() {
               <p className="font-semibold text-[#111827] tabular-nums">
                 1 Admin
               </p>
-              <p className="text-[#64748B] mt-0.5">Approval control</p>
+              <p className="text-[#64748B] mt-0.5">
+                Approval control
+              </p>
             </div>
 
             <div>
               <p className="font-semibold text-[#111827] tabular-nums">
                 5 Staff Slots
               </p>
-              <p className="text-[#64748B] mt-0.5">Role-based access</p>
+              <p className="text-[#64748B] mt-0.5">
+                Role-based access
+              </p>
             </div>
 
             <div>
-              <p className="font-semibold text-[#111827]">Offline POS</p>
-              <p className="text-[#64748B] mt-0.5">Sync queue ready</p>
+              <p className="font-semibold text-[#111827]">
+                Offline POS
+              </p>
+              <p className="text-[#64748B] mt-0.5">
+                Sync queue ready
+              </p>
             </div>
           </div>
         </div>
@@ -298,7 +374,7 @@ export function LoginPage() {
       {/* Right architectural photography panel */}
       <div className="hidden lg:block relative overflow-hidden bg-[#172554]">
         <img
-          src="/src/assets/images/login_distribution_hub_1798207514144.jpg"
+          src={loginImage}
           alt="Modern wholesale distribution warehouse"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover opacity-90"
@@ -313,9 +389,9 @@ export function LoginPage() {
           </p>
 
           <p className="text-[13.5px] text-white/75 mt-3 max-w-md">
-            Draft, submit, review, and approve every sales invoice, purchase
-            bill, money receipt, and delivery challan with an immutable
-            audit trail.
+            Draft, submit, review, and approve every sales invoice,
+            purchase bill, money receipt, and delivery challan with an
+            immutable audit trail.
           </p>
         </div>
       </div>
