@@ -57,6 +57,7 @@ interface AuthContextValue {
   login: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   resetPassword: (email: string) => Promise<boolean>;
+  sendVerificationEmail: () => Promise<boolean>;
   linkEmailPassword: (password: string) => Promise<boolean>;
 
   logout: () => Promise<void>;
@@ -115,7 +116,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (
         isBootstrapAdmin &&
-        (existing.role !== 'super_admin' || existing.status !== 'active')
+        (existing.role !== 'super_admin' ||
+          existing.status !== 'active')
       ) {
         const updated = {
           ...existing,
@@ -203,6 +205,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return newProfile;
   }
 
+  // Send verification email to the currently signed-in user.
+  const sendVerificationEmail = async (): Promise<boolean> => {
+    const user = auth.currentUser;
+
+    if (!user) {
+      setAuthError('Please sign in first.');
+      return false;
+    }
+
+    try {
+      await user.reload();
+
+      const refreshedUser = auth.currentUser;
+
+      if (!refreshedUser) {
+        setAuthError('Please sign in again.');
+        return false;
+      }
+
+      if (refreshedUser.emailVerified) {
+        setAuthError('Your email is already verified.');
+        return true;
+      }
+
+      await sendEmailVerification(refreshedUser);
+
+      setAuthError(null);
+      return true;
+    } catch (error) {
+      console.error('Verification email error:', error);
+      setAuthError(getFriendlyAuthError(error));
+      return false;
+    }
+  };
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -215,17 +252,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-  console.log('FIREBASE AUTH DEBUG:', {
-    uid: user.uid,
-    email: user.email,
-    emailVerified: user.emailVerified,
-    providers: user.providerData.map(p => p.providerId),
-  });
+        console.log('FIREBASE AUTH DEBUG:', {
+          uid: user.uid,
+          email: user.email,
+          emailVerified: user.emailVerified,
+          providers: user.providerData.map((p) => p.providerId),
+        });
 
-  const resolved = await resolveUserProfile(user);
-  setProfile(resolved);
-}
-      catch (err) {
+        const resolved = await resolveUserProfile(user);
+        setProfile(resolved);
+      } catch (err) {
         console.error('Failed to resolve user profile:', err);
 
         setAuthError(
@@ -293,22 +329,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return false;
     }
   };
-const sendVerificationEmail = async () => {
-  const user = auth.currentUser;
 
-  if (!user) {
-    setAuthError('Please sign in first.');
-    return;
-  }
-
-  try {
-    await sendEmailVerification(user);
-    setAuthError('Verification email sent. Check your inbox.');
-  } catch (error) {
-    console.error('Verification email error:', error);
-    setAuthError('Unable to send verification email. Please try again.');
-  }
-};
   // Link a password to the currently signed-in Google account.
   const linkEmailPassword = async (
     password: string
@@ -327,9 +348,11 @@ const sendVerificationEmail = async () => {
       return false;
     }
 
-    if (user.providerData.some(
-      (provider) => provider.providerId === 'password'
-    )) {
+    if (
+      user.providerData.some(
+        (provider) => provider.providerId === 'password'
+      )
+    ) {
       setAuthError('Email and password login is already configured.');
       return false;
     }
@@ -347,7 +370,6 @@ const sendVerificationEmail = async () => {
 
       await linkWithCredential(user, credential);
 
-      // Refresh the Firebase user so provider information is current.
       await user.reload();
 
       setFirebaseUser(auth.currentUser);
@@ -382,9 +404,19 @@ const sendVerificationEmail = async () => {
   };
 
   const refreshProfile = async () => {
-    if (!firebaseUser) return;
+    const user = auth.currentUser;
+    if (!user) return;
 
-    const resolved = await resolveUserProfile(firebaseUser);
+    await user.reload();
+
+    const refreshedUser = auth.currentUser;
+    if (!refreshedUser) return;
+
+    await refreshedUser.getIdToken(true);
+
+    setFirebaseUser(refreshedUser);
+
+    const resolved = await resolveUserProfile(refreshedUser);
     setProfile(resolved);
   };
 
@@ -416,6 +448,7 @@ const sendVerificationEmail = async () => {
         login,
         loginWithEmail,
         resetPassword,
+        sendVerificationEmail,
         linkEmailPassword,
         logout,
         refreshProfile,
